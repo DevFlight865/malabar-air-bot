@@ -1,8 +1,11 @@
+import os
+import sqlite3
+from threading import Thread
+from typing import Optional
 import discord
 from discord import app_commands
 from discord.ext import commands
-import sqlite3
-from typing import Optional
+from flask import Flask
 
 # ==========================================
 # 1. CONFIGURATION (PASTE YOUR TOKEN BELOW)
@@ -37,7 +40,7 @@ ROLES = {
 # ==========================================
 # 3. DATABASE SETUP (SQLite)
 # ==========================================
-conn = sqlite3.connect("malabar_air.db")
+conn = sqlite3.connect("malabar_air.db", check_same_thread=False)
 c = conn.cursor()
 c.execute("""
     CREATE TABLE IF NOT EXISTS pilots (
@@ -213,9 +216,9 @@ class PIREPApprovalView(discord.ui.View):
             child.disabled = True
 
         await interaction.response.edit_message(content=f"{self.pilot.mention} Your PIREP was denied by Flight Dispatch.", embed=embed, view=self)
-        
+
 # ==========================================
-# 6. SLASH COMMANDS
+# 6. FLIGHT LOGGING COMMAND
 # ==========================================
 @bot.tree.command(name="log-flight", description="Submit a GeoFS PIREP")
 @app_commands.describe(
@@ -285,7 +288,9 @@ async def log_flight(
 
     view = PIREPApprovalView(pilot, hours, aircraft_type, f_num, rt)
     await interaction.response.send_message(embed=embed, view=view)
-
+# ==========================================
+# 7. ECONOMY, STORE & ADMIN COMMANDS
+# ==========================================
 @bot.tree.command(name="leaderboard", description="View the top 10 Malabar Air pilots by flight hours")
 async def leaderboard(interaction: discord.Interaction):
     c.execute("SELECT user_id, minutes, flights, sp FROM pilots ORDER BY minutes DESC LIMIT 10")
@@ -383,4 +388,19 @@ async def admin_set(interaction: discord.Interaction, pilot: discord.Member, min
     await check_upgrades(pilot, minutes)
     await interaction.response.send_message(f"Updated {pilot.mention} to **{minutes:,} mins**, **{flights} flights**, and **{sp:,} SP**.")
 
-bot.run(BOT_TOKEN)
+# ==========================================
+# 8. RENDER WEB SERVER & STARTUP
+# ==========================================
+app = Flask(__name__)
+
+@app.route("/")
+def home():
+    return "Malabar Air Bot is Online!"
+
+def run_bot():
+    bot.run(BOT_TOKEN)
+
+if __name__ == "__main__":
+    Thread(target=run_bot, daemon=True).start()
+    port = int(os.environ.get("PORT", 10000))
+    app.run(host="0.0.0.0", port=port)
