@@ -1,5 +1,5 @@
 import os
-import sqlite3
+import psycopg2
 from threading import Thread
 from typing import Optional
 import discord
@@ -8,9 +8,10 @@ from discord.ext import commands
 from flask import Flask
 
 # ==========================================
-# 1. CONFIGURATION (PASTE YOUR TOKEN BELOW)
+# 1. CONFIGURATION (PASTE TOKEN & DB URL)
 # ==========================================
 BOT_TOKEN = "MTU4NDMxNzMxODMzNzUyNzgyMA.GOSQqz.Oj0VNKtDvQkRnT2XXkoTsJF0DVvJKTXUXeiNFA"
+DATABASE_URL = "postgresql://postgres.mwumysqgljiobkqywgfk:DevRaagam2805@aws-1-eu-central-1.pooler.supabase.com:5432/postgres"
 
 STAFF_ROLE_IDS = [
     1579967619358785800,  # CEO
@@ -38,31 +39,35 @@ ROLES = {
 }
 
 # ==========================================
-# 3. DATABASE SETUP (SQLite)
+# 3. DATABASE SETUP (SUPABASE POSTGRESQL)
 # ==========================================
-conn = sqlite3.connect("malabar_air.db", check_same_thread=False)
-c = conn.cursor()
-c.execute("""
-    CREATE TABLE IF NOT EXISTS pilots (
-        user_id INTEGER PRIMARY KEY,
-        minutes INTEGER DEFAULT 0,
-        flights INTEGER DEFAULT 0,
-        sp INTEGER DEFAULT 500,
-        boosters INTEGER DEFAULT 0,
-        booster_active INTEGER DEFAULT 0
-    )
-""")
-conn.commit()
+def get_conn():
+    return psycopg2.connect(DATABASE_URL)
+
+with get_conn() as conn:
+    with conn.cursor() as c:
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS pilots (
+                user_id BIGINT PRIMARY KEY,
+                minutes INTEGER DEFAULT 0,
+                flights INTEGER DEFAULT 0,
+                sp INTEGER DEFAULT 500,
+                boosters INTEGER DEFAULT 0,
+                booster_active INTEGER DEFAULT 0
+            )
+        """)
+    conn.commit()
 
 def get_pilot(user_id: int):
-    c.execute("SELECT * FROM pilots WHERE user_id = ?", (user_id,))
-    row = c.fetchone()
-    if not row:
-        c.execute("INSERT INTO pilots (user_id) VALUES (?)", (user_id,))
-        conn.commit()
-        return (user_id, 0, 0, 500, 0, 0)
-    return row
-
+    with get_conn() as conn:
+        with conn.cursor() as c:
+            c.execute("SELECT * FROM pilots WHERE user_id = %s", (user_id,))
+            row = c.fetchone()
+            if not row:
+                c.execute("INSERT INTO pilots (user_id) VALUES (%s)", (user_id,))
+                conn.commit()
+                return (user_id, 0, 0, 500, 0, 0)
+            return row
 # ==========================================
 # 4. BOT INITIALIZATION & AUTO-ROLES
 # ==========================================
@@ -181,11 +186,13 @@ class PIREPApprovalView(discord.ui.View):
 
         new_sp = cur_sp + earned_sp
 
-        c.execute(
-            "UPDATE pilots SET minutes = ?, flights = ?, sp = ?, booster_active = ? WHERE user_id = ?",
-            (new_mins, new_flights, new_sp, booster_active, member.id)
-        )
-        conn.commit()
+        with get_conn() as conn:
+            with conn.cursor() as c:
+                c.execute(
+                    "UPDATE pilots SET minutes = %s, flights = %s, sp = %s, booster_active = %s WHERE user_id = %s",
+                    (new_mins, new_flights, new_sp, booster_active, member.id)
+                )
+            conn.commit()
 
         upgrades = await check_upgrades(member, new_mins)
         upgrade_text = "\n" + "\n".join(upgrades) if upgrades else ""
@@ -293,8 +300,11 @@ async def log_flight(
 # ==========================================
 @bot.tree.command(name="leaderboard", description="View the top 10 Malabar Air pilots by flight hours")
 async def leaderboard(interaction: discord.Interaction):
-    c.execute("SELECT user_id, minutes, flights, sp FROM pilots ORDER BY minutes DESC LIMIT 10")
-    rows = c.fetchall()
+    with get_conn() as conn:
+        with conn.cursor() as c:
+            c.execute("SELECT user_id, minutes, flights, sp FROM pilots ORDER BY minutes DESC LIMIT 10")
+            rows = c.fetchall()
+
     embed = discord.Embed(title="Malabar Air — Top Pilots Leaderboard", color=discord.Color.gold())
     if not rows:
         embed.description = "No flights logged yet!"
@@ -343,8 +353,10 @@ async def buy(interaction: discord.Interaction, item: str):
         role = member.guild.get_role(ROLES["a359_cert"])
         if role:
             await member.add_roles(role)
-        c.execute("UPDATE pilots SET sp = sp - 3500 WHERE user_id = ?", (member.id,))
-        conn.commit()
+        with get_conn() as conn:
+            with conn.cursor() as c:
+                c.execute("UPDATE pilots SET sp = sp - 3500 WHERE user_id = %s", (member.id,))
+            conn.commit()
         await interaction.response.send_message("Purchased **A350-900 Type Rating**! You are now certified on the A350-900.")
 
     elif item == "a35k":
@@ -355,8 +367,10 @@ async def buy(interaction: discord.Interaction, item: str):
         role = member.guild.get_role(ROLES["a35k_cert"])
         if role:
             await member.add_roles(role)
-        c.execute("UPDATE pilots SET sp = sp - 10000 WHERE user_id = ?", (member.id,))
-        conn.commit()
+        with get_conn() as conn:
+            with conn.cursor() as c:
+                c.execute("UPDATE pilots SET sp = sp - 10000 WHERE user_id = %s", (member.id,))
+            conn.commit()
         await interaction.response.send_message("Purchased **A350-1000 Type Rating**! You are now certified on the flagship A350-1000.")
 
     elif item == "booster":
@@ -364,8 +378,10 @@ async def buy(interaction: discord.Interaction, item: str):
             return await interaction.response.send_message("Requires **Malabar Silver** or higher.", ephemeral=True)
         if sp < 2000:
             return await interaction.response.send_message("You need **2,000 SP**.", ephemeral=True)
-        c.execute("UPDATE pilots SET sp = sp - 2000, boosters = boosters + 1 WHERE user_id = ?", (member.id,))
-        conn.commit()
+        with get_conn() as conn:
+            with conn.cursor() as c:
+                c.execute("UPDATE pilots SET sp = sp - 2000, boosters = boosters + 1 WHERE user_id = %s", (member.id,))
+            conn.commit()
         await interaction.response.send_message("Purchased **2x SkyPoints Booster**! Run /activate-booster before submitting your next PIREP.")
 
 @bot.tree.command(name="activate-booster", description="Activate a 2x SkyPoints Booster for your next flight")
@@ -375,16 +391,20 @@ async def activate_booster(interaction: discord.Interaction):
         return await interaction.response.send_message("You already have a 2x Booster active!", ephemeral=True)
     if boosters < 1:
         return await interaction.response.send_message("You don't have any boosters! Buy one in /store.", ephemeral=True)
-    c.execute("UPDATE pilots SET boosters = boosters - 1, booster_active = 1 WHERE user_id = ?", (interaction.user.id,))
-    conn.commit()
+    with get_conn() as conn:
+        with conn.cursor() as c:
+            c.execute("UPDATE pilots SET boosters = boosters - 1, booster_active = 1 WHERE user_id = %s", (interaction.user.id,))
+        conn.commit()
     await interaction.response.send_message("**2x SkyPoints Booster activated!** Your next approved PIREP will pay **double SkyPoints**.")
 
 @bot.tree.command(name="admin-set", description="[Staff] Set a pilot's minutes, flights, or SkyPoints")
 @app_commands.checks.has_permissions(administrator=True)
 async def admin_set(interaction: discord.Interaction, pilot: discord.Member, minutes: int, flights: int, sp: int):
     get_pilot(pilot.id)
-    c.execute("UPDATE pilots SET minutes = ?, flights = ?, sp = ? WHERE user_id = ?", (minutes, flights, sp, pilot.id))
-    conn.commit()
+    with get_conn() as conn:
+        with conn.cursor() as c:
+            c.execute("UPDATE pilots SET minutes = %s, flights = %s, sp = %s WHERE user_id = %s", (minutes, flights, sp, pilot.id))
+        conn.commit()
     await check_upgrades(pilot, minutes)
     await interaction.response.send_message(f"Updated {pilot.mention} to **{minutes:,} mins**, **{flights} flights**, and **{sp:,} SP**.")
 
