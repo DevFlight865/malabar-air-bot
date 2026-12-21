@@ -42,7 +42,9 @@ ROLES = {
 # 3. DATABASE SETUP (SUPABASE POSTGRESQL)
 # ==========================================
 def get_conn():
-    return psycopg2.connect(DATABASE_URL)
+    return psycopg2.connect(DATABASE_URL, connect_timeout=10, sslmode="require")
+
+
 
 with get_conn() as conn:
     with conn.cursor() as c:
@@ -300,6 +302,7 @@ async def log_flight(
 # ==========================================
 @bot.tree.command(name="leaderboard", description="View the top 10 Malabar Air pilots by flight hours")
 async def leaderboard(interaction: discord.Interaction):
+    await interaction.response.defer()
     with get_conn() as conn:
         with conn.cursor() as c:
             c.execute("SELECT user_id, minutes, flights, sp FROM pilots ORDER BY minutes DESC LIMIT 10")
@@ -314,17 +317,18 @@ async def leaderboard(interaction: discord.Interaction):
             for idx, (uid, mins, flts, sp) in enumerate(rows, start=1)
         ]
         embed.description = "\n".join(lines)
-    await interaction.response.send_message(embed=embed)
+    await interaction.followup.send(embed=embed)
 
 @bot.tree.command(name="balance", description="Check your career flight logbook and SkyPoints (SP)")
 async def balance(interaction: discord.Interaction):
+    await interaction.response.defer()
     _, mins, flts, sp, boosters, booster_active = get_pilot(interaction.user.id)
     embed = discord.Embed(title=f"{interaction.user.display_name} — Pilot Logbook", color=discord.Color.blue())
     embed.add_field(name="Career Flight Time", value=f"{mins:,} mins (**{mins/60:.1f} hrs**)", inline=True)
     embed.add_field(name="Verified Flights", value=str(flts), inline=True)
     embed.add_field(name="SkyPoints Balance", value=f"**{sp:,} SP**", inline=True)
     embed.add_field(name="2x Boosters", value=f"{boosters} owned ({'Active!' if booster_active else 'Inactive'})", inline=False)
-    await interaction.response.send_message(embed=embed)
+    await interaction.followup.send(embed=embed)
 
 @bot.tree.command(name="store", description="View the Malabar Air SkyPoints Store")
 async def store(interaction: discord.Interaction):
@@ -341,15 +345,16 @@ async def store(interaction: discord.Interaction):
     app_commands.Choice(name="2x SkyPoints Booster (2,000 SP)", value="booster"),
 ])
 async def buy(interaction: discord.Interaction, item: str):
+    await interaction.response.defer()
     member = interaction.user
     role_ids = [r.id for r in member.roles]
     _, _, _, sp, boosters, _ = get_pilot(member.id)
 
     if item == "a359":
         if not any(r in role_ids for r in [ROLES["fo"], ROLES["sfo"], ROLES["captain"], ROLES["scaptain"]]):
-            return await interaction.response.send_message("Requires **First Officer** rank or higher.", ephemeral=True)
+            return await interaction.followup.send("Requires **First Officer** rank or higher.")
         if sp < 3500:
-            return await interaction.response.send_message("You need **3,500 SP**.", ephemeral=True)
+            return await interaction.followup.send("You need **3,500 SP**.")
         role = member.guild.get_role(ROLES["a359_cert"])
         if role:
             await member.add_roles(role)
@@ -357,13 +362,13 @@ async def buy(interaction: discord.Interaction, item: str):
             with conn.cursor() as c:
                 c.execute("UPDATE pilots SET sp = sp - 3500 WHERE user_id = %s", (member.id,))
             conn.commit()
-        await interaction.response.send_message("Purchased **A350-900 Type Rating**! You are now certified on the A350-900.")
+        await interaction.followup.send("Purchased **A350-900 Type Rating**! You are now certified on the A350-900.")
 
     elif item == "a35k":
         if not any(r in role_ids for r in [ROLES["captain"], ROLES["scaptain"]]):
-            return await interaction.response.send_message("Requires **Captain** rank or higher.", ephemeral=True)
+            return await interaction.followup.send("Requires **Captain** rank or higher.")
         if sp < 10000:
-            return await interaction.response.send_message("You need **10,000 SP**.", ephemeral=True)
+            return await interaction.followup.send("You need **10,000 SP**.")
         role = member.guild.get_role(ROLES["a35k_cert"])
         if role:
             await member.add_roles(role)
@@ -371,42 +376,44 @@ async def buy(interaction: discord.Interaction, item: str):
             with conn.cursor() as c:
                 c.execute("UPDATE pilots SET sp = sp - 10000 WHERE user_id = %s", (member.id,))
             conn.commit()
-        await interaction.response.send_message("Purchased **A350-1000 Type Rating**! You are now certified on the flagship A350-1000.")
+        await interaction.followup.send("Purchased **A350-1000 Type Rating**! You are now certified on the flagship A350-1000.")
 
     elif item == "booster":
         if not any(r in role_ids for r in [ROLES["silver"], ROLES["gold"], ROLES["diamond"]]):
-            return await interaction.response.send_message("Requires **Malabar Silver** or higher.", ephemeral=True)
+            return await interaction.followup.send("Requires **Malabar Silver** or higher.")
         if sp < 2000:
-            return await interaction.response.send_message("You need **2,000 SP**.", ephemeral=True)
+            return await interaction.followup.send("You need **2,000 SP**.")
         with get_conn() as conn:
             with conn.cursor() as c:
                 c.execute("UPDATE pilots SET sp = sp - 2000, boosters = boosters + 1 WHERE user_id = %s", (member.id,))
             conn.commit()
-        await interaction.response.send_message("Purchased **2x SkyPoints Booster**! Run /activate-booster before submitting your next PIREP.")
+        await interaction.followup.send("Purchased **2x SkyPoints Booster**! Run /activate-booster before submitting your next PIREP.")
 
 @bot.tree.command(name="activate-booster", description="Activate a 2x SkyPoints Booster for your next flight")
 async def activate_booster(interaction: discord.Interaction):
+    await interaction.response.defer()
     _, _, _, _, boosters, booster_active = get_pilot(interaction.user.id)
     if booster_active == 1:
-        return await interaction.response.send_message("You already have a 2x Booster active!", ephemeral=True)
+        return await interaction.followup.send("You already have a 2x Booster active!")
     if boosters < 1:
-        return await interaction.response.send_message("You don't have any boosters! Buy one in /store.", ephemeral=True)
+        return await interaction.followup.send("You don't have any boosters! Buy one in /store.")
     with get_conn() as conn:
         with conn.cursor() as c:
             c.execute("UPDATE pilots SET boosters = boosters - 1, booster_active = 1 WHERE user_id = %s", (interaction.user.id,))
         conn.commit()
-    await interaction.response.send_message("**2x SkyPoints Booster activated!** Your next approved PIREP will pay **double SkyPoints**.")
+    await interaction.followup.send("**2x SkyPoints Booster activated!** Your next approved PIREP will pay **double SkyPoints**.")
 
 @bot.tree.command(name="admin-set", description="[Staff] Set a pilot's minutes, flights, or SkyPoints")
 @app_commands.checks.has_permissions(administrator=True)
 async def admin_set(interaction: discord.Interaction, pilot: discord.Member, minutes: int, flights: int, sp: int):
+    await interaction.response.defer()
     get_pilot(pilot.id)
     with get_conn() as conn:
         with conn.cursor() as c:
             c.execute("UPDATE pilots SET minutes = %s, flights = %s, sp = %s WHERE user_id = %s", (minutes, flights, sp, pilot.id))
         conn.commit()
     await check_upgrades(pilot, minutes)
-    await interaction.response.send_message(f"Updated {pilot.mention} to **{minutes:,} mins**, **{flights} flights**, and **{sp:,} SP**.")
+    await interaction.followup.send(f"Updated {pilot.mention} to **{minutes:,} mins**, **{flights} flights**, and **{sp:,} SP**.")
 
 # ==========================================
 # 8. RENDER WEB SERVER & STARTUP
