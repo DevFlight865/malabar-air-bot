@@ -81,10 +81,14 @@ class MalabarBot(commands.Bot):
     def __init__(self):
         super().__init__(command_prefix="!", intents=intents)
 
-    async def setup_hook(self):
-        await self.tree.sync()
-
 bot = MalabarBot()
+
+@bot.command()
+@commands.is_owner()
+async def sync(ctx):
+    await bot.tree.sync()
+    await ctx.send("Slash commands synced!")
+
 
 @bot.event
 async def on_ready():
@@ -414,7 +418,6 @@ async def admin_set(interaction: discord.Interaction, pilot: discord.Member, min
         conn.commit()
     await check_upgrades(pilot, minutes)
     await interaction.followup.send(f"Updated {pilot.mention} to **{minutes:,} mins**, **{flights} flights**, and **{sp:,} SP**.")
-
 # ==========================================
 # 8. RENDER WEB SERVER & STARTUP
 # ==========================================
